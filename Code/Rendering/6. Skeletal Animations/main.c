@@ -1337,7 +1337,7 @@ int CALLBACK WinMain(HINSTANCE CurrentInstance, HINSTANCE PrevInstance, LPSTR Co
     struct Light_Info lights[8] = {{
         .type = LIGHT_TYPE_DIRECTIONAL,
         .color = V4(1.0f, 1.0f, 1.0f, 1.0f),
-        .dir = NormV3(V3(1.0f, -1.0f, -1.0f))
+        .dir = NormV3(V3(-1.0f, -1.0f, 1.0f))
     }};
     struct Buffer* light_buffer = 0;
     struct Shader_Resource_View* light_srv = 0;
@@ -1399,9 +1399,9 @@ int CALLBACK WinMain(HINSTANCE CurrentInstance, HINSTANCE PrevInstance, LPSTR Co
         device_create_shader_resource_view(device, 0, cbv_srv_uav_descriptor_set, eavg_lut_buffer, &eavg_lut_srv);
     }
     
-    // #define BISTRO
-    #ifdef BISTRO
-    char* asset_path = get_asset_path("BistroExterior.fbx");
+    #define KNIGHT
+    #ifdef KNIGHT
+    char* asset_path = get_asset_path("Knight_USD_002.fbx");
     #else
     char* asset_path = get_asset_path("Sphere_High.fbx");
     #endif
@@ -1462,10 +1462,10 @@ int CALLBACK WinMain(HINSTANCE CurrentInstance, HINSTANCE PrevInstance, LPSTR Co
         command_queue_execute(command_queue, &upload_command_list, 1);
     }
     
-    #ifdef BISTRO
-    Vec3 camera_position = { -3.38430858f, 2.55671954f, -1.69763803f };
-    float camera_yaw = -47.7283516f;
-    float camera_pitch = 21.6109619f;
+    #ifdef KNIGHT
+    Vec3 camera_position = { 0.0f, 0.5f, -1.0f };
+    float camera_yaw = 0.0f;
+    float camera_pitch = 0.0f;
     #else
     Vec3 camera_position = { 0.0f, 0.0f, 1.0f };
     float camera_yaw = 180.0f;
