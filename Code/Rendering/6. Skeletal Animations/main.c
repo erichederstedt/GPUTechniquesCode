@@ -19,6 +19,9 @@
 
 static int DoneRunning;
 
+#define MAX_BONES 64
+#define MAX_WEIGHTS 4
+
 enum Key_State
 {
     RELEASED,
@@ -162,6 +165,8 @@ struct Vertex
     Vec3 normal;
     Vec4 tangent;
     Vec2 uv;
+    unsigned int bone_indices[4];
+    float bone_weights[4];
 };
 #pragma pack(pop)
 struct Mesh_Part
@@ -224,15 +229,24 @@ struct Mesh_Part load_mesh_part(ufbx_mesh *mesh, ufbx_mesh_part *part, size_t ma
     size_t num_tri_indices = mesh->max_face_triangles * 3;
     uint32_t *tri_indices = calloc(num_tri_indices, sizeof(uint32_t));
 
+    ufbx_skin_deformer* skin = 0;
+    if (mesh->skin_deformers.count > 0) 
+    {
+        if (mesh->skin_deformers.count > 1)
+           puts("Too many skin deformers!");
+        
+        skin = mesh->skin_deformers.data[0];
+    }
+
     for (size_t face_ix = 0; face_ix < part->num_faces; face_ix++) 
     {
         ufbx_face face = mesh->faces.data[part->face_indices.data[face_ix]];
 
         uint32_t num_tris = ufbx_triangulate_face(tri_indices, num_tri_indices, mesh, face);
 
-        for (size_t i = 0; i < num_tris * 3; i++) 
+        for (size_t tri_ix = 0; tri_ix < num_tris * 3; tri_ix++) 
         {
-            uint32_t index = tri_indices[i];
+            uint32_t index = tri_indices[tri_ix];
 
             struct Vertex *v = &vertices[num_vertices++];
             if (mesh->vertex_position.exists)
@@ -265,8 +279,45 @@ struct Mesh_Part load_mesh_part(ufbx_mesh *mesh, ufbx_mesh_part *part, size_t ma
                 ufbx_vec2 uv = ufbx_get_vertex_vec2(&mesh->vertex_uv, index);
                 conv_float(uv, v->uv);
             }
+
+            if (skin)
+            {
+                ufbx_skin_vertex skin_vertex = skin->vertices.data[mesh->vertex_indices.data[index]];
+                size_t num_weights = skin_vertex.num_weights;
+                if (num_weights > MAX_WEIGHTS) {
+                    puts("To many bones!");
+                    num_weights = MAX_WEIGHTS;
+                }
+                
+                float total_weight = 0.0f;
+                for (size_t i = 0; i < num_weights; i++) {
+                    ufbx_skin_weight skin_weight = skin->weights.data[skin_vertex.weight_begin + i];
+                    v->bone_indices[i] = skin_weight.cluster_index;
+                    v->bone_weights[i] = (float)skin_weight.weight;
+                    total_weight += (float)skin_weight.weight;
+                }
+                
+                // FBX does not guarantee that skin weights are normalized, and we may even
+                // be dropping some, so we must renormalize them.
+                for (size_t i = 0; i < num_weights; i++) {
+                    v->bone_weights[i] /= total_weight;
+                }
+            }
+            else
+            {
+                v->bone_indices[0] = 0;
+                v->bone_indices[1] = 0;
+                v->bone_indices[2] = 0;
+                v->bone_indices[3] = 0;
+                v->bone_weights[0] = 0.0f;
+                v->bone_weights[1] = 0.0f;
+                v->bone_weights[2] = 0.0f;
+                v->bone_weights[3] = 0.0f;
+            }
         }
     }
+
+    
 
     free(tri_indices);
     assert(num_vertices == num_triangles * 3);
@@ -392,6 +443,65 @@ struct Node* load_node(ufbx_node* fbx_node, struct Node* root, ufbx_scene* fbx_s
 
     return node;
 }
+void iterate_node(ufbx_node* fbx_node, int depth)
+{
+    for (size_t i = 0; i < depth; i++)
+    {
+        printf("-");
+    }
+    printf(">");
+
+    static const char* type_name_table[] = {
+        "UFBX_ELEMENT_UNKNOWN",
+        "UFBX_ELEMENT_NODE",
+        "UFBX_ELEMENT_MESH",
+        "UFBX_ELEMENT_LIGHT",
+        "UFBX_ELEMENT_CAMERA",
+        "UFBX_ELEMENT_BONE",
+        "UFBX_ELEMENT_EMPTY",
+        "UFBX_ELEMENT_LINE_CURVE",
+        "UFBX_ELEMENT_NURBS_CURVE",
+        "UFBX_ELEMENT_NURBS_SURFACE",
+        "UFBX_ELEMENT_NURBS_TRIM_SURFACE",
+        "UFBX_ELEMENT_NURBS_TRIM_BOUNDARY",
+        "UFBX_ELEMENT_PROCEDURAL_GEOMETRY",
+        "UFBX_ELEMENT_STEREO_CAMERA",
+        "UFBX_ELEMENT_CAMERA_SWITCHER",
+        "UFBX_ELEMENT_MARKER",
+        "UFBX_ELEMENT_LOD_GROUP",
+        "UFBX_ELEMENT_SKIN_DEFORMER",
+        "UFBX_ELEMENT_SKIN_CLUSTER",
+        "UFBX_ELEMENT_BLEND_DEFORMER",
+        "UFBX_ELEMENT_BLEND_CHANNEL",
+        "UFBX_ELEMENT_BLEND_SHAPE",
+        "UFBX_ELEMENT_CACHE_DEFORMER",
+        "UFBX_ELEMENT_CACHE_FILE",
+        "UFBX_ELEMENT_MATERIAL",
+        "UFBX_ELEMENT_TEXTURE",
+        "UFBX_ELEMENT_VIDEO",
+        "UFBX_ELEMENT_SHADER",
+        "UFBX_ELEMENT_SHADER_BINDING",
+        "UFBX_ELEMENT_ANIM_STACK",
+        "UFBX_ELEMENT_ANIM_LAYER",
+        "UFBX_ELEMENT_ANIM_VALUE",
+        "UFBX_ELEMENT_ANIM_CURVE",
+        "UFBX_ELEMENT_DISPLAY_LAYER",
+        "UFBX_ELEMENT_SELECTION_SET",
+        "UFBX_ELEMENT_SELECTION_NODE",
+        "UFBX_ELEMENT_CHARACTER",
+        "UFBX_ELEMENT_CONSTRAINT",
+        "UFBX_ELEMENT_AUDIO_LAYER",
+        "UFBX_ELEMENT_AUDIO_CLIP",
+        "UFBX_ELEMENT_POSE",
+        "UFBX_ELEMENT_METADATA_OBJECT",
+    };
+    printf("typeid: %s, name:%.*s\n", type_name_table[fbx_node->attrib_type], (int)fbx_node->name.length, fbx_node->name.data);
+
+    for (size_t i = 0; i < fbx_node->children.count; i++)
+    {
+        iterate_node(fbx_node->children.data[i], depth+1);
+    }
+}
 struct Node* load_fbx(char* path)
 {
     ufbx_load_opts opts = {
@@ -417,6 +527,7 @@ struct Node* load_fbx(char* path)
     }
 
     printf("Scene: %s\n", path);
+    iterate_node(fbx_scene->root_node, 0);
 
     struct Node* scene = load_node(fbx_scene->root_node, 0, fbx_scene);
 
@@ -1166,6 +1277,18 @@ void setup_shader_and_pso(struct Device* device, enum FORMAT swapchain_format, s
             .element_classification = INPUT_ELEMENT_CLASSIFICATION_PER_VERTEX,
             .offset = offsetof(struct Vertex, uv)
         },
+        {
+            .element_binding.name = "BONE_INDICES",
+            .format = FORMAT_R32G32B32A32_UINT,
+            .element_classification = INPUT_ELEMENT_CLASSIFICATION_PER_VERTEX,
+            .offset = offsetof(struct Vertex, bone_indices)
+        },
+        {
+            .element_binding.name = "BONE_WEIGHTS",
+            .format = FORMAT_R32G32B32A32_FLOAT,
+            .element_classification = INPUT_ELEMENT_CLASSIFICATION_PER_VERTEX,
+            .offset = offsetof(struct Vertex, bone_weights)
+        },
     };
     struct Pipeline_State_Object_Descriptor pipeline_state_object_descriptor = {
         .shader = *out_shader,
@@ -1597,7 +1720,7 @@ int CALLBACK WinMain(HINSTANCE CurrentInstance, HINSTANCE PrevInstance, LPSTR Co
                 average_frame_time += frame_time_buffer[i];
             }
             average_frame_time /= frame_time_buffer_count;
-            printf("ms: %f \r", average_frame_time * 1000.0);
+            // printf("ms: %f \r", average_frame_time * 1000.0);
             frame_time_buffer_count = 0;
         }
     }

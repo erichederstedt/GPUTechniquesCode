@@ -5,6 +5,8 @@ struct vs_in
     float3 normal : NORMAL;
     float4 tangent : TANGENT;
     float2 uv : UV;
+    float4 bone_indices: BONE_INDICES;
+    uint4 bone_weights: BONE_WEIGHTS;
 };
 
 struct vs_out
@@ -16,6 +18,7 @@ struct vs_out
     float4 ws_bitangent : WS_BITANGENT;
     float4 color : COL;
     float2 uv : UV;
+    float total_weight: WEIGHT;
 };
 
 #define LIGHT_TYPE_POINT 0
@@ -73,6 +76,12 @@ vs_out VSMain(vs_in In)
     Out.color = In.color;
     In.uv.y = 1.0 - In.uv.y;
     Out.uv = In.uv;
+
+    Out.total_weight = 0.0;
+    for (uint i = 0; i < 4; i++)
+    {
+        Out.total_weight += In.bone_weights[i];
+    }
     
     return Out;
 }
@@ -122,6 +131,8 @@ float4 PSMain(vs_out In) : SV_TARGET
             light += BRDF(N, L, V, albedo, roughness, metallic, eo_lut, eavg_lut, Sampler) * light_info.color.rgb * light_info.color.a;
         }
     }
+
+    return float4(In.total_weight, In.total_weight, In.total_weight, 1.0);
 
     light = pow(light, float3(1.0 / 2.2, 1.0 / 2.2, 1.0 / 2.2) ); // gamma correction
     return float4(light, 1.0);
