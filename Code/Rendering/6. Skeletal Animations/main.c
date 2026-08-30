@@ -1528,11 +1528,11 @@ int CALLBACK WinMain(HINSTANCE CurrentInstance, HINSTANCE PrevInstance, LPSTR Co
         device_create_shader_resource_view(device, 0, cbv_srv_uav_descriptor_set, eavg_lut_buffer, &eavg_lut_srv);
     }
     
-    #define KNIGHT
+    // #define KNIGHT
     #ifdef KNIGHT
-    char* asset_path = get_asset_path("SimpleRigged.fbx");
+    char* asset_path = get_asset_path("Knight_USD_002.fbx");
     #else
-    char* asset_path = get_asset_path("Sphere_High.fbx");
+    char* asset_path = get_asset_path("SimpleRigged.fbx");
     #endif
     struct Node* scene_node = load_fbx(asset_path);
     scene_node->local_scale = V3(0.5f, 0.5f, 0.5f);
