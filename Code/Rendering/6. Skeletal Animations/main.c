@@ -160,11 +160,11 @@ Mat4 node_global_transform_geometry(struct Node* node)
 #pragma pack(push, 1)
 struct Vertex 
 {
-    Vec3 pos;
+    Vec4 pos;
     Vec4 color;
-    Vec3 normal;
+    Vec4 normal;
     Vec4 tangent;
-    Vec2 uv;
+    Vec4 uv;
     unsigned int bone_indices[4];
     float bone_weights[4];
 };
@@ -185,6 +185,8 @@ struct Mesh_Part
 
     struct Texture* color_texture;
     struct Texture* normal_texture;
+
+    unsigned int skinned;
 };
 int mikkt_get_num_faces(const SMikkTSpaceContext *ctx) {
     struct Mesh_Part *mesh = (struct Mesh_Part*)ctx->m_pUserData;
@@ -236,6 +238,7 @@ struct Mesh_Part load_mesh_part(ufbx_mesh *mesh, ufbx_mesh_part *part, size_t ma
            puts("Too many skin deformers!");
         
         skin = mesh->skin_deformers.data[0];
+        printf("skinned: %zd\n", mesh->skin_deformers.count);
     }
 
     for (size_t face_ix = 0; face_ix < part->num_faces; face_ix++) 
@@ -335,6 +338,7 @@ struct Mesh_Part load_mesh_part(ufbx_mesh *mesh, ufbx_mesh_part *part, size_t ma
     mesh_part.index_count = num_indices;
     mesh_part.vertex_array = vertices;
     mesh_part.vertex_count = num_vertices;
+    mesh_part.skinned = skin != 0;
 
     // Generate tangents
     if (!mesh->vertex_tangent.exists && mesh_part.index_count > 0 && mesh_part.vertex_count > 0)
@@ -1158,6 +1162,7 @@ void upload_node_buffers(struct Node *node, struct Device *device, struct Comman
                 unsigned int enabled_normal_texture;
                 unsigned int enabled_roughness_texture;
                 unsigned int enabled_metallic_texture;
+                unsigned int skinned;
             };
             {
                 struct Buffer_Descriptor buffer_description = {
@@ -1182,6 +1187,7 @@ void upload_node_buffers(struct Node *node, struct Device *device, struct Comman
                     .enabled_normal_texture = mesh_part->normal_texture != 0,
                     .enabled_roughness_texture = 0,
                     .enabled_metallic_texture = 0,
+                    .skinned = mesh_part->skinned
                 };
                 device_create_upload_buffer(device, &constant, sizeof(struct Model_Constant), &constant_upload_buffer);
             }
@@ -1250,7 +1256,7 @@ void setup_shader_and_pso(struct Device* device, enum FORMAT swapchain_format, s
     struct Input_Element_Descriptor input_element_descriptors[] = {
         {
             .element_binding.name = "POS",
-            .format = FORMAT_R32G32B32_FLOAT,
+            .format = FORMAT_R32G32B32A32_FLOAT,
             .element_classification = INPUT_ELEMENT_CLASSIFICATION_PER_VERTEX,
         },
         {
@@ -1261,7 +1267,7 @@ void setup_shader_and_pso(struct Device* device, enum FORMAT swapchain_format, s
         },
         {
             .element_binding.name = "NORMAL",
-            .format = FORMAT_R32G32B32_FLOAT,
+            .format = FORMAT_R32G32B32A32_FLOAT,
             .element_classification = INPUT_ELEMENT_CLASSIFICATION_PER_VERTEX,
             .offset = offsetof(struct Vertex, normal)
         },
@@ -1273,7 +1279,7 @@ void setup_shader_and_pso(struct Device* device, enum FORMAT swapchain_format, s
         },
         {
             .element_binding.name = "UV",
-            .format = FORMAT_R32G32_FLOAT,
+            .format = FORMAT_R32G32B32A32_FLOAT,
             .element_classification = INPUT_ELEMENT_CLASSIFICATION_PER_VERTEX,
             .offset = offsetof(struct Vertex, uv)
         },
@@ -1524,7 +1530,7 @@ int CALLBACK WinMain(HINSTANCE CurrentInstance, HINSTANCE PrevInstance, LPSTR Co
     
     #define KNIGHT
     #ifdef KNIGHT
-    char* asset_path = get_asset_path("Knight_USD_002.fbx");
+    char* asset_path = get_asset_path("SimpleRigged.fbx");
     #else
     char* asset_path = get_asset_path("Sphere_High.fbx");
     #endif

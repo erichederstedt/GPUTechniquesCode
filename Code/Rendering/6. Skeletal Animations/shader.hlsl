@@ -1,12 +1,12 @@
 struct vs_in
 {
-    float3 pos : POS;
+    float4 pos : POS;
     float4 color : COL;
-    float3 normal : NORMAL;
+    float4 normal : NORMAL;
     float4 tangent : TANGENT;
-    float2 uv : UV;
-    float4 bone_indices: BONE_INDICES;
-    uint4 bone_weights: BONE_WEIGHTS;
+    float4 uv : UV;
+    uint4 bone_indices: BONE_INDICES;
+    float4 bone_weights: BONE_WEIGHTS;
 };
 
 struct vs_out
@@ -49,6 +49,7 @@ cbuffer model_cbuffer : register(b0)
     uint enabled_normal_texture;
     uint enabled_roughness_texture;
     uint enabled_metallic_texture;
+    uint skinned;
 }
 
 cbuffer main_cbuffer : register(b1)
@@ -63,25 +64,40 @@ Texture2D eo_lut : register(t2);
 Texture2D color_texture : register(t3);
 Texture2D normal_texture : register(t4);
 
-[RootSignature("RootFlags(ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT), CBV(b0), CBV(b1), DescriptorTable(SRV(t0)), DescriptorTable(SRV(t1)), DescriptorTable(SRV(t2)), DescriptorTable(SRV(t3)), DescriptorTable(SRV(t4)), StaticSampler(s0)")]
+StructuredBuffer<float4x4> bone_matrices : register(t5);
+
+[RootSignature("RootFlags(ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT), CBV(b0), CBV(b1), DescriptorTable(SRV(t0)), DescriptorTable(SRV(t1)), DescriptorTable(SRV(t2)), DescriptorTable(SRV(t3)), DescriptorTable(SRV(t4)), DescriptorTable(SRV(t5)), StaticSampler(s0)")]
 vs_out VSMain(vs_in In)
 {
     vs_out Out;
 
-    Out.ws_pos = mul(model_to_world, float4(In.pos, 1.0));
+    if (skinned)
+    {
+        #if 0
+        float4 skinned_pos = float4(0.0, 0.0, 0.0, 0.0);
+        skinned_pos += In.bone_weights.x * mul(bone_matrices[In.bone_indices.x], float4(In.pos.xyz, 1.0));
+        skinned_pos += In.bone_weights.y * mul(bone_matrices[In.bone_indices.y], float4(In.pos.xyz, 1.0));
+        skinned_pos += In.bone_weights.z * mul(bone_matrices[In.bone_indices.z], float4(In.pos.xyz, 1.0));
+        skinned_pos += In.bone_weights.w * mul(bone_matrices[In.bone_indices.w], float4(In.pos.xyz, 1.0));
+        #else
+        float4 skinned_pos = float4(In.pos.xyz, 1.0);
+        #endif
+        Out.ws_pos = mul(model_to_world, skinned_pos);
+        Out.total_weight = In.bone_weights.x + In.bone_weights.y + In.bone_weights.z + In.bone_weights.w;
+    }
+    else
+    {
+        Out.ws_pos = mul(model_to_world, float4(In.pos.xyz, 1.0));
+        Out.total_weight = 0.0;
+    }
+    
     Out.cs_pos = mul(world_to_clip, Out.ws_pos);
-    Out.ws_normal = normalize(mul(model_to_world, float4(In.normal, 0.0)));
+    Out.ws_normal = normalize(mul(model_to_world, float4(In.normal.xyz, 0.0)));
     Out.ws_tangent = normalize(mul(model_to_world, float4(In.tangent.xyz, 0.0)));
-    Out.ws_bitangent = normalize(mul(model_to_world, float4(cross(In.normal, In.tangent.xyz) * In.tangent.w, 0.0))); // cross(normal, tangent) * sign
+    Out.ws_bitangent = normalize(mul(model_to_world, float4(cross(In.normal.xyz, In.tangent.xyz) * In.tangent.w, 0.0))); // cross(normal, tangent) * sign
     Out.color = In.color;
     In.uv.y = 1.0 - In.uv.y;
-    Out.uv = In.uv;
-
-    Out.total_weight = 0.0;
-    for (uint i = 0; i < 4; i++)
-    {
-        Out.total_weight += In.bone_weights[i];
-    }
+    Out.uv = In.uv.xy;
     
     return Out;
 }
