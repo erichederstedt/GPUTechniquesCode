@@ -22,6 +22,9 @@ static int DoneRunning;
 #define MAX_BONES 64
 #define MAX_WEIGHTS 4
 
+static Mat4 inverse_bind_poses[MAX_BONES] = {0};
+static Mat4 animated_poses[MAX_BONES] = {0};
+
 enum Key_State
 {
     RELEASED,
@@ -529,6 +532,8 @@ struct Node* load_fbx(char* path)
         fprintf(stderr, "Failed to load: %s\n", error.description.data);
         exit(1);
     }
+
+    fbx_scene->skin_clusters;
 
     printf("Scene: %s\n", path);
     iterate_node(fbx_scene->root_node, 0);
