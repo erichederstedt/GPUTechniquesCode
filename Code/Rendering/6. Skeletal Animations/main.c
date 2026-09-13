@@ -7,6 +7,7 @@
 #include <windows.h>
 
 #include "yara.h"
+#include "anim.h"
 
 #include "util.h"
 #include "HandmadeMath.h"
@@ -19,11 +20,7 @@
 
 static int DoneRunning;
 
-#define MAX_BONES 64
 #define MAX_WEIGHTS 4
-
-static Mat4 inverse_bind_poses[MAX_BONES] = {0};
-static Mat4 animated_poses[MAX_BONES] = {0};
 
 enum Key_State
 {
