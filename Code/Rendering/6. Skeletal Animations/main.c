@@ -2,6 +2,7 @@
 #include <stddef.h>
 #include <limits.h>
 #include <stdlib.h>
+#include <math.h>
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -21,6 +22,13 @@
 static int DoneRunning;
 
 #define MAX_WEIGHTS 4
+
+// One skeleton/animation for the whole scene, built once from the first skin found while loading.
+static Skeleton g_skeleton;
+static Animation g_animation;
+static float g_animation_duration;
+static uint32_t g_bone_remap[ANIM_MAX_BONE_COUNT]; // ufbx cluster_index -> our skeleton bone index
+static int g_has_skeleton;
 
 enum Key_State
 {
@@ -66,7 +74,10 @@ LRESULT CALLBACK WindowCallback(HWND Window, UINT Message, WPARAM WParam, LPARAM
 
 struct Texture
 {
+    int is_external;
     char* path;
+    char* embedded;
+    size_t embedded_size;
     struct Buffer* buffer;
     struct Shader_Resource_View* srv;
 };
@@ -222,6 +233,99 @@ void mikkt_set_t_space_basic(const SMikkTSpaceContext *ctx, const float tangent[
     mesh->vertex_array[idx].tangent.Elements[2] = tangent[2];
     mesh->vertex_array[idx].tangent.Elements[3] = sign; // bitangent = cross(normal, tangent) * sign
 }
+static Mat4 ufbx_matrix_to_mat4(ufbx_matrix m)
+{
+    Mat4 result;
+    result.Columns[0] = V4((float)m.cols[0].x, (float)m.cols[0].y, (float)m.cols[0].z, 0.0f);
+    result.Columns[1] = V4((float)m.cols[1].x, (float)m.cols[1].y, (float)m.cols[1].z, 0.0f);
+    result.Columns[2] = V4((float)m.cols[2].x, (float)m.cols[2].y, (float)m.cols[2].z, 0.0f);
+    result.Columns[3] = V4((float)m.cols[3].x, (float)m.cols[3].y, (float)m.cols[3].z, 1.0f);
+    return result;
+}
+
+static int find_cluster_for_bone_node(ufbx_skin_deformer* skin, ufbx_node* bone_node)
+{
+    for (size_t i = 0; i < skin->clusters.count; i++)
+    {
+        if (skin->clusters.data[i]->bone_node == bone_node)
+            return (int)i;
+    }
+    return -1;
+}
+
+// anim.h requires bones added parent-before-child, which `skin->clusters` order does not
+// guarantee, so g_bone_remap[cluster_index] maps ufbx's cluster index to our skeleton bone index.
+static void build_skeleton_from_skin(ufbx_skin_deformer* skin)
+{
+    g_skeleton = skeleton_create();
+
+    size_t cluster_count = skin->clusters.count;
+    int added[ANIM_MAX_BONE_COUNT] = {0};
+    size_t added_count = 0;
+
+    while (added_count < cluster_count)
+    {
+        for (size_t i = 0; i < cluster_count; i++)
+        {
+            if (added[i])
+                continue;
+
+            ufbx_skin_cluster* cluster = skin->clusters.data[i];
+            ufbx_node* parent_node = cluster->bone_node->parent;
+            int parent_cluster = parent_node ? find_cluster_for_bone_node(skin, parent_node) : -1;
+
+            uint32_t parent_index = UINT32_MAX;
+            if (parent_cluster >= 0)
+            {
+                if (!added[parent_cluster])
+                    continue; // Parent bone not added yet, retry on the next pass.
+                parent_index = g_bone_remap[parent_cluster];
+            }
+
+            g_bone_remap[i] = skeleton_add_bone(&g_skeleton, ufbx_matrix_to_mat4(cluster->bone_node->node_to_parent), parent_index);
+            added[i] = 1;
+            added_count++;
+        }
+    }
+}
+
+// Bakes uniformly sampled keyframes from the first animation stack, since anim.h samples by
+// time rather than walking ufbx's own curves.
+static void build_animation_from_scene(ufbx_scene* fbx_scene, ufbx_skin_deformer* skin)
+{
+    g_animation = animation_create(&g_skeleton);
+    g_animation_duration = 0.0f;
+
+    if (fbx_scene->anim_stacks.count == 0)
+        return;
+
+    ufbx_anim_stack* stack = fbx_scene->anim_stacks.data[0];
+    double fps = fbx_scene->settings.frames_per_second > 0.0 ? fbx_scene->settings.frames_per_second : 30.0;
+    double duration = stack->time_end - stack->time_begin;
+    uint32_t frame_count = (uint32_t)(duration * fps) + 1;
+    g_animation_duration = (float)duration;
+
+    for (uint32_t frame = 0; frame < frame_count; frame++)
+    {
+        double time = stack->time_begin + (double)frame / fps;
+        if (time > stack->time_end)
+            time = stack->time_end;
+        float local_time = (float)(time - stack->time_begin);
+
+        for (size_t i = 0; i < skin->clusters.count; i++)
+        {
+            ufbx_node* bone_node = skin->clusters.data[i]->bone_node;
+            uint32_t bone_index = g_bone_remap[i];
+
+            ufbx_transform transform = ufbx_evaluate_transform(stack->anim, bone_node, time);
+
+            animation_add_translation(&g_animation, bone_index, local_time, V4((float)transform.translation.x, (float)transform.translation.y, (float)transform.translation.z, 0.0f));
+            animation_add_rotation(&g_animation, bone_index, local_time, Q((float)transform.rotation.x, (float)transform.rotation.y, (float)transform.rotation.z, (float)transform.rotation.w));
+            animation_add_scale(&g_animation, bone_index, local_time, V4((float)transform.scale.x, (float)transform.scale.y, (float)transform.scale.z, 0.0f));
+        }
+    }
+}
+
 struct Mesh_Part load_mesh_part(ufbx_mesh *mesh, ufbx_mesh_part *part, size_t material_index, struct Node* node)
 {
     size_t num_triangles = part->num_triangles;
@@ -241,7 +345,14 @@ struct Mesh_Part load_mesh_part(ufbx_mesh *mesh, ufbx_mesh_part *part, size_t ma
         printf("skinned: %zd\n", mesh->skin_deformers.count);
     }
 
-    for (size_t face_ix = 0; face_ix < part->num_faces; face_ix++) 
+    if (skin && !g_has_skeleton)
+    {
+        build_skeleton_from_skin(skin);
+        build_animation_from_scene(mesh->element.scene, skin);
+        g_has_skeleton = 1;
+    }
+
+    for (size_t face_ix = 0; face_ix < part->num_faces; face_ix++)
     {
         ufbx_face face = mesh->faces.data[part->face_indices.data[face_ix]];
 
@@ -295,7 +406,7 @@ struct Mesh_Part load_mesh_part(ufbx_mesh *mesh, ufbx_mesh_part *part, size_t ma
                 float total_weight = 0.0f;
                 for (size_t i = 0; i < num_weights; i++) {
                     ufbx_skin_weight skin_weight = skin->weights.data[skin_vertex.weight_begin + i];
-                    v->bone_indices[i] = skin_weight.cluster_index;
+                    v->bone_indices[i] = g_bone_remap[skin_weight.cluster_index];
                     v->bone_weights[i] = (float)skin_weight.weight;
                     total_weight += (float)skin_weight.weight;
                 }
@@ -429,9 +540,18 @@ struct Node* load_node(ufbx_node* fbx_node, struct Node* root, ufbx_scene* fbx_s
                 ufbx_texture* fbx_texture = fbx_scene->textures.data[i];
                 struct Texture* texture = &node->texture_array[i];
 
+                if (fbx_texture->content.size > 0)
+                {
+                    texture->is_external = 0;
+                    texture->embedded = (char*)fbx_texture->content.data;
+                    texture->embedded_size = fbx_texture->content.size;
+                }
+                else
+                {
+                    texture->is_external = 1;
+                }
                 texture->path = get_asset_path(fbx_texture->relative_filename.data);
             }
-            
         }
     }
 
@@ -520,7 +640,7 @@ struct Node* load_fbx(char* path)
         .handedness_conversion_retain_winding = TRUE,
         .reverse_winding = TRUE,
         .space_conversion = UFBX_SPACE_CONVERSION_MODIFY_GEOMETRY,
-        .retain_vertex_attrib_w = TRUE
+        .retain_vertex_attrib_w = TRUE,
     };
     ufbx_error error;
     ufbx_scene *fbx_scene = ufbx_load_file(path, &opts, &error);
@@ -537,20 +657,20 @@ struct Node* load_fbx(char* path)
 
     struct Node* scene = load_node(fbx_scene->root_node, 0, fbx_scene);
 
-    ufbx_free_scene(fbx_scene);
+    // ufbx_free_scene(fbx_scene);
     return scene;
 }
 
-void load_texture_png(struct Texture *texture, struct Device *device, struct Descriptor_Set *cbv_srv_uav_descriptor_set, struct Command_List *upload_command_list)
+void load_texture_png(struct Texture *texture, char* buffer, size_t file_size, struct Device *device, struct Descriptor_Set *cbv_srv_uav_descriptor_set, struct Command_List *upload_command_list)
 {
     int expected_component_count;
-    stbi_info(texture->path, &(int){0}, &(int){0}, &expected_component_count);
+    stbi_info_from_memory((const stbi_uc*)buffer, (int)file_size, &(int){0}, &(int){0}, &expected_component_count);
 
     stbi_set_flip_vertically_on_load(1);
     int x;
     int y;
     int component_count;
-    unsigned char *image_data = stbi_load(texture->path, &x, &y, &component_count, (expected_component_count == 3) ? 4 : 0);
+    unsigned char *image_data = stbi_load_from_memory((const stbi_uc*)buffer, (int)file_size, &x, &y, &component_count, (expected_component_count == 3) ? 4 : 0);
     if (expected_component_count == 3)
         component_count = 4;
 
@@ -587,20 +707,8 @@ void load_texture_png(struct Texture *texture, struct Device *device, struct Des
     upload_buffer_destroy(texture_upload_buffer);
 }
 
-void load_texture_dds(struct Texture *texture, struct Device *device, struct Descriptor_Set *cbv_srv_uav_descriptor_set, struct Command_List *upload_command_list)
+void load_texture_dds(struct Texture *texture, char* buffer, size_t file_size, struct Device *device, struct Descriptor_Set *cbv_srv_uav_descriptor_set, struct Command_List *upload_command_list)
 {
-    FILE* file = fopen(texture->path, "rb");
-    if (!file)
-        __debugbreak();
-
-    fseek(file, 0L, SEEK_END);
-    size_t file_size = ftell(file);
-    fseek(file, 0L, SEEK_SET);
-
-    char* buffer = malloc(file_size);
-    fread(buffer, 1, file_size, file);
-    fclose(file);
-
     printf("buffersize: %zd\n", file_size);
 
     enum DXGI_FORMAT
@@ -1112,11 +1220,34 @@ void load_texture(struct Texture *texture, struct Device *device, struct Descrip
     if (path_len <= 4)
         return;
     
+    size_t file_size = 0;
+    char* buffer = 0;
+    if (texture->is_external) 
+    {
+
+        FILE* file = fopen(texture->path, "rb");
+        if (!file)
+        __debugbreak();
+        
+        fseek(file, 0L, SEEK_END);
+        file_size = ftell(file);
+        fseek(file, 0L, SEEK_SET);
+        
+        buffer = malloc(file_size);
+        fread(buffer, 1, file_size, file);
+        fclose(file);
+    }
+    else
+    {
+        file_size = texture->embedded_size;
+        buffer = texture->embedded;
+    }
+        
     char* extension = texture->path + (path_len - 4);
     if (strcmp(extension, ".png") == 0)
-        load_texture_png(texture, device, cbv_srv_uav_descriptor_set, upload_command_list);
+        load_texture_png(texture, buffer, file_size, device, cbv_srv_uav_descriptor_set, upload_command_list);
     else if (strcmp(extension, ".dds") == 0)
-        load_texture_dds(texture, device, cbv_srv_uav_descriptor_set, upload_command_list);
+        load_texture_dds(texture, buffer, file_size, device, cbv_srv_uav_descriptor_set, upload_command_list);
 }
 
 void upload_node_buffers(struct Node *node, struct Device *device, struct Command_List *upload_command_list, struct Descriptor_Set *cbv_srv_uav_descriptor_set)
@@ -1529,12 +1660,39 @@ int CALLBACK WinMain(HINSTANCE CurrentInstance, HINSTANCE PrevInstance, LPSTR Co
         device_create_buffer(device, buffer_description, &eavg_lut_buffer);
         device_create_shader_resource_view(device, 0, cbv_srv_uav_descriptor_set, eavg_lut_buffer, &eavg_lut_srv);
     }
-    
+
+    struct Buffer* bone_matrix_buffer = 0;
+    struct Shader_Resource_View* bone_matrix_srv = 0;
+    {
+        struct Buffer_Descriptor buffer_description = {
+            .width = sizeof(Mat4) * ANIM_MAX_BONE_COUNT,
+            .height = 1,
+            .buffer_type = BUFFER_TYPE_BUFFER,
+            .bind_types = {
+                BIND_TYPE_SRV
+            },
+            .bind_types_count = 1
+        };
+        device_create_buffer(device, buffer_description, &bone_matrix_buffer);
+
+        struct Shader_Resource_View_Descriptor srv_desc = {
+            .buffer_type = BUFFER_TYPE_BUFFER,
+            .buffer_info = {
+                .buffer = {
+                    .element_count = ANIM_MAX_BONE_COUNT,
+                    .element_stride_bytes = sizeof(Mat4)
+                }
+            }
+        };
+        device_create_shader_resource_view(device, &srv_desc, cbv_srv_uav_descriptor_set, bone_matrix_buffer, &bone_matrix_srv);
+    }
+
     // #define KNIGHT
     #ifdef KNIGHT
     char* asset_path = get_asset_path("Knight_USD_002.fbx");
     #else
-    char* asset_path = get_asset_path("SimpleRigged.fbx");
+    char* asset_path = get_asset_path("Capoeira.fbx");
+    // char* asset_path = get_asset_path("SimpleRigged.fbx");
     #endif
     struct Node* scene_node = load_fbx(asset_path);
     scene_node->local_scale = V3(0.5f, 0.5f, 0.5f);
@@ -1607,6 +1765,7 @@ int CALLBACK WinMain(HINSTANCE CurrentInstance, HINSTANCE PrevInstance, LPSTR Co
     double frame_time_buffer[32] = {0};
     int frame_time_buffer_count = 0;
     double frame_time = 0.0f;
+    double animation_time = 0.0;
     unsigned long long frame_counter = 0;
     FILETIME lastWrite = {0};
     while (!DoneRunning)
@@ -1700,6 +1859,21 @@ int CALLBACK WinMain(HINSTANCE CurrentInstance, HINSTANCE PrevInstance, LPSTR Co
             command_list_unmap_buffer(command_list, light_buffer);
         }
 
+        if (g_has_skeleton)
+        {
+            animation_time += frame_time;
+            float sample_time = (g_animation_duration > 0.0f) ? fmodf((float)animation_time, g_animation_duration) : 0.0f;
+
+            Pose pose = animation_get_pose(&g_animation, sample_time);
+            Mat4 skinning_matrices[ANIM_MAX_BONE_COUNT];
+            pose_to_skinning_matrices(&pose, &g_skeleton, skinning_matrices);
+
+            Mat4* bone_matrix_buffer_ptr = command_list_map_buffer(command_list, bone_matrix_buffer);
+            memcpy(bone_matrix_buffer_ptr, skinning_matrices, sizeof(Mat4) * g_skeleton.bone_count);
+            command_list_unmap_buffer(command_list, bone_matrix_buffer);
+        }
+
+        command_list_set_texture_buffer(command_list, bone_matrix_srv, 7);
         command_list_set_texture_buffer(command_list, light_srv, 2);
         command_list_set_texture_buffer(command_list, eavg_lut_srv, 3);
         command_list_set_texture_buffer(command_list, eo_lut_srv, 4);

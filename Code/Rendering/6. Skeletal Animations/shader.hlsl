@@ -73,15 +73,11 @@ vs_out VSMain(vs_in In)
 
     if (skinned)
     {
-        #if 0
         float4 skinned_pos = float4(0.0, 0.0, 0.0, 0.0);
         skinned_pos += In.bone_weights.x * mul(bone_matrices[In.bone_indices.x], float4(In.pos.xyz, 1.0));
         skinned_pos += In.bone_weights.y * mul(bone_matrices[In.bone_indices.y], float4(In.pos.xyz, 1.0));
         skinned_pos += In.bone_weights.z * mul(bone_matrices[In.bone_indices.z], float4(In.pos.xyz, 1.0));
         skinned_pos += In.bone_weights.w * mul(bone_matrices[In.bone_indices.w], float4(In.pos.xyz, 1.0));
-        #else
-        float4 skinned_pos = float4(In.pos.xyz, 1.0);
-        #endif
         Out.ws_pos = mul(model_to_world, skinned_pos);
         Out.total_weight = In.bone_weights.x + In.bone_weights.y + In.bone_weights.z + In.bone_weights.w;
     }
@@ -148,7 +144,7 @@ float4 PSMain(vs_out In) : SV_TARGET
         }
     }
 
-    return float4(In.total_weight, In.total_weight, In.total_weight, 1.0);
+    // return float4(In.total_weight, In.total_weight, In.total_weight, 1.0);
 
     light = pow(light, float3(1.0 / 2.2, 1.0 / 2.2, 1.0 / 2.2) ); // gamma correction
     return float4(light, 1.0);
