@@ -92,7 +92,7 @@ vs_out VSMain(vs_in In)
     Out.ws_tangent = normalize(mul(model_to_world, float4(In.tangent.xyz, 0.0)));
     Out.ws_bitangent = normalize(mul(model_to_world, float4(cross(In.normal.xyz, In.tangent.xyz) * In.tangent.w, 0.0))); // cross(normal, tangent) * sign
     Out.color = In.color;
-    In.uv.y = 1.0 - In.uv.y;
+    In.uv.y = In.uv.y;
     Out.uv = In.uv.xy;
     
     return Out;
@@ -123,7 +123,7 @@ float4 PSMain(vs_out In) : SV_TARGET
             normalize(In.ws_normal.xyz)
         );
         TBN = transpose(TBN);
-        pixel_normal = -normalize(mul(TBN, normal));
+        pixel_normal = normalize(mul(TBN, normal));
     }
     
     float3 albedo = color.rgb;
