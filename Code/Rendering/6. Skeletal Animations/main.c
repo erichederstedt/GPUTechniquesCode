@@ -76,6 +76,7 @@ struct Texture
 {
     int is_external;
     char* path;
+    uint32_t file_index;
     char* embedded;
     size_t embedded_size;
     struct Buffer* buffer;
@@ -476,11 +477,11 @@ struct Mesh_Part load_mesh_part(ufbx_mesh *mesh, ufbx_mesh_part *part, size_t ma
     mesh->materials.data[0]->pbr.normal_map.texture;
     for (size_t i = 0; i < node->texture_count; i++)
     {
-        if (mesh->materials.data[material_index]->pbr.base_color.texture && strcmp(mesh->materials.data[material_index]->pbr.base_color.texture->filename.data, node->texture_array[i].path) == 0)
+        if (mesh->materials.data[material_index]->pbr.base_color.texture && mesh->materials.data[material_index]->pbr.base_color.texture->file_index == node->texture_array[i].file_index)
         {
             mesh_part.color_texture = &node->texture_array[i];
         }
-        if (mesh->materials.data[material_index]->pbr.normal_map.texture && strcmp(mesh->materials.data[material_index]->pbr.normal_map.texture->filename.data, node->texture_array[i].path) == 0)
+        if (mesh->materials.data[material_index]->pbr.normal_map.texture && mesh->materials.data[material_index]->pbr.normal_map.texture->file_index == node->texture_array[i].file_index)
         {
             mesh_part.normal_texture = &node->texture_array[i];
         }
@@ -551,6 +552,7 @@ struct Node* load_node(ufbx_node* fbx_node, struct Node* root, ufbx_scene* fbx_s
                     texture->is_external = 1;
                 }
                 texture->path = get_asset_path(fbx_texture->relative_filename.data);
+                texture->file_index = fbx_texture->file_index;
             }
         }
     }
