@@ -626,22 +626,31 @@ void iterate_node(ufbx_node* fbx_node, int depth)
         iterate_node(fbx_node->children.data[i], depth+1);
     }
 }
-struct Node* load_fbx(char* path)
+struct Node* load_fbx(char* path, int positive_z)
 {
     ufbx_load_opts opts = {
         .target_axes = {
 			.right = UFBX_COORDINATE_AXIS_POSITIVE_X,
 			.up = UFBX_COORDINATE_AXIS_POSITIVE_Y,
-			.front = UFBX_COORDINATE_AXIS_NEGATIVE_Z, // Could be UFBX_COORDINATE_AXIS_POSITIVE_Z
 		},
 		.target_unit_meters = 1.0f,
         .generate_missing_normals = TRUE,
         .handedness_conversion_axis = UFBX_MIRROR_AXIS_X, // Might need to be omited.
         .handedness_conversion_retain_winding = TRUE,
-        .reverse_winding = TRUE,
         .space_conversion = UFBX_SPACE_CONVERSION_MODIFY_GEOMETRY,
         .retain_vertex_attrib_w = TRUE,
     };
+    if (positive_z)
+    {
+        opts.target_axes.front = UFBX_COORDINATE_AXIS_POSITIVE_Z;
+        opts.reverse_winding = FALSE;
+    }
+    else
+    {
+        opts.target_axes.front = UFBX_COORDINATE_AXIS_NEGATIVE_Z;
+        opts.reverse_winding = TRUE;
+    }
+    
     ufbx_error error;
     ufbx_scene *fbx_scene = ufbx_load_file(path, &opts, &error);
     if (!fbx_scene)
@@ -1694,7 +1703,7 @@ int CALLBACK WinMain(HINSTANCE CurrentInstance, HINSTANCE PrevInstance, LPSTR Co
     char* asset_path = get_asset_path("Capoeira.fbx");
     // char* asset_path = get_asset_path("SimpleRigged.fbx");
     #endif
-    struct Node* scene_node = load_fbx(asset_path);
+    struct Node* scene_node = load_fbx(asset_path, 1);
     scene_node->local_scale = V3(0.5f, 0.5f, 0.5f);
     free(asset_path);
 
@@ -1841,7 +1850,7 @@ int CALLBACK WinMain(HINSTANCE CurrentInstance, HINSTANCE PrevInstance, LPSTR Co
             Mat4 camera_rotation_yaw = Rotate_RH(AngleDeg(camera_yaw), (Vec3){ 0.0f, 1.0f, 0.0f });
             Mat4 camera_rotation_pitch = Rotate_RH(AngleDeg(camera_pitch), (Vec3){ 1.0f, 0.0f, 0.0f });
             camera_transform = MulM4(camera_translation, MulM4(camera_rotation_yaw, camera_rotation_pitch));
-            Mat4 camera_projection = Perspective_LH_ZO(AngleDeg(70.0f), 16.0f/9.0f, 0.1f, 1000.0f);
+            Mat4 camera_projection = Perspective_LH_ZO(AngleDeg(70.0f), (float)backbuffer_description.width/(float)backbuffer_description.height, 0.1f, 1000.0f);
             struct Main_Constant constant = { 
                 .world_to_clip = MulM4(camera_projection, InvGeneralM4(camera_transform)),
                 .camera_position = camera_position,
