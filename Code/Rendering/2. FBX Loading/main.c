@@ -464,7 +464,7 @@ int CALLBACK WinMain(HINSTANCE CurrentInstance, HINSTANCE PrevInstance, LPSTR Co
     }
     
     struct Shader* shader = 0;
-    device_create_shader(device, &shader);
+    device_create_shader(device, L"./shader.hlsl", "VSMain", L"./shader.hlsl", "PSMain", &shader);
 
     struct Input_Element_Descriptor input_element_descriptors[] = {
         {

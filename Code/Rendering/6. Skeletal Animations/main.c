@@ -1394,7 +1394,7 @@ void draw_node(struct Node* node, struct Device* device, struct Command_List* co
 
 void setup_shader_and_pso(struct Device* device, enum FORMAT swapchain_format, struct Shader** out_shader, struct Pipeline_State_Object** out_pipeline_state_object)
 {
-    if(device_create_shader(device, out_shader))
+    if(device_create_shader(device, L"./shader.hlsl", "VSMain", L"./shader.hlsl", "PSMain", out_shader))
         return;
 
     struct Input_Element_Descriptor input_element_descriptors[] = {

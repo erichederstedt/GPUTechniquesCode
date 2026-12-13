@@ -95,7 +95,7 @@ int CALLBACK WinMain(HINSTANCE CurrentInstance, HINSTANCE PrevInstance, LPSTR Co
     swapchain_create_backbuffers(swapchain, device, rtv_descriptor_set, backbuffers);
     
     struct Shader* shader = 0;
-    device_create_shader(device, &shader);
+    device_create_shader(device, L"./shader.hlsl", "VSMain", L"./shader.hlsl", "PSMain", &shader);
 
     #pragma pack(push, 1)
     struct Vertex 

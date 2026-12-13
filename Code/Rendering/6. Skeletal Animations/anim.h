@@ -92,6 +92,7 @@ void animation_add_scale(Animation* animation, uint32_t bone_index, float time, 
 Pose animation_get_pose(const Animation* animation, float time);
 
 Pose pose_interpolate(const Pose* pose_a, const Pose* pose_b, float delta);
+Pose pose_convex_weighted_blend(const Pose* pose_array, const float* weight_array, uint32_t count); // weight_array must all add up to 1.0f
 void pose_to_skinning_matrices(const Pose* pose, const Skeleton* skeleton, Anim_Mat4* out_matrices);
 
 #ifdef __cplusplus
